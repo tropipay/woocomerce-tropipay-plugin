@@ -166,7 +166,8 @@ class Tropipay_Gateway extends WC_Payment_Gateway {
     }
 
     /**
-     * Language for the API error messages, from the admin's locale: TropiPay translates to es, en and pt.
+     * Language TropiPay supports (es, en, pt) for the current locale: the admin's when syncing,
+     * the shopper's when creating the payment link. Other languages fall back to English.
      *
      * @return string
      */
@@ -820,8 +821,8 @@ class Tropipay_Gateway extends WC_Payment_Gateway {
 				'tropipayestado' => array(
 					'title'       => __( 'Estado', 'tropipay-gateway-for-woocommerce' ),
 					'type'        => 'select',
-					'description' => __( 'Estado tras el pago.', 'tropipay-gateway-for-woocommerce' ),
-					'default'     => 'no',
+					'description' => __( 'Estado del pedido tras el pago. Por defecto, WooCommerce lo deja en «Procesando».', 'tropipay-gateway-for-woocommerce' ),
+					'default'     => '',
 					'desc_tip'    => true,
 					'options'     => array()
 				),
@@ -911,10 +912,44 @@ class Tropipay_Gateway extends WC_Payment_Gateway {
                 )
 			   	);
 				
-				$tmp_estados=wc_get_order_statuses();
-				foreach($tmp_estados as $est_id=>$est_na){
-					$this->form_fields['tropipayestado']['options'][substr($est_id,3)]=$est_na;
-				}
+				$this->form_fields['tropipayestado']['options'] = $this->get_paid_status_options();
+    }
+
+    /**
+     * Statuses a paid order must never be moved to: unpaid or closed ones.
+     *
+     * @var string[]
+     */
+    private static $unpaid_statuses = array( 'pending', 'failed', 'cancelled', 'refunded', 'checkout-draft' );
+
+    /**
+     * Statuses the merchant can choose for paid orders, without the "wc-" prefix.
+     * The first option keeps the status payment_complete() sets.
+     *
+     * @return array
+     */
+    private function get_paid_status_options() {
+        $options = array( '' => __( 'Por defecto de WooCommerce (Procesando)', 'tropipay-gateway-for-woocommerce' ) );
+        foreach ( wc_get_order_statuses() as $status_id => $status_name ) {
+            $status = ( 'wc-' === substr( $status_id, 0, 3 ) ) ? substr( $status_id, 3 ) : $status_id;
+            if ( ! in_array( $status, self::$unpaid_statuses, true ) ) {
+                $options[ $status ] = $status_name;
+            }
+        }
+        return $options;
+    }
+
+    /**
+     * Status configured for paid orders, or '' to keep the one payment_complete() sets.
+     * WooCommerce turns an unknown status into "pending", so only the offered statuses are used:
+     * 'no' (the former default) and 'pending' (the former first option) are ignored.
+     *
+     * @return string
+     */
+    private function get_configured_paid_status() {
+        $status = (string) $this->tropipayestado;
+        $options = $this->get_paid_status_options();
+        return ( '' !== $status && isset( $options[ $status ] ) ) ? $status : '';
     }
 
     function process_payment( $order_id ) {
@@ -1081,7 +1116,7 @@ class Tropipay_Gateway extends WC_Payment_Gateway {
             "singleUse" => true,
             "reasonId" => 4,
             "expirationDays" => $this->get_option('tropiexpirationdays'),
-            "lang" => "es",
+            "lang" => $this->get_api_language(),
             "urlSuccess" => $this->get_return_url($order),
             "urlFailed" => $order->get_cancel_order_url(),
             "urlNotification" => $urltienda,
@@ -1144,7 +1179,7 @@ class Tropipay_Gateway extends WC_Payment_Gateway {
     function check_tropipay_response() {
         $this->idLog = $this->generateIdLog();
         $logActivo = $this->tropipayactivar_log;
-        $estado = !empty($this->tropipayestado) ? $this->tropipayestado : 'processing';
+        $estado = $this->get_configured_paid_status();
 
         $responsej = file_get_contents('php://input');
         $response = json_decode($responsej, true);
@@ -1234,7 +1269,8 @@ class Tropipay_Gateway extends WC_Payment_Gateway {
                 // Esto marca el estado, guarda el id de transacción, reduce stock una vez y envía correos automáticamente
                 $order->payment_complete($ds_bankordercode);
 
-                if (!empty($estado) && $estado !== 'processing' && $estado !== $order->get_status()) {
+                // Only a status the settings offer: an unknown one would turn the paid order into "pending"
+                if ('' !== $estado && $estado !== 'processing' && $estado !== $order->get_status()) {
                     $order->update_status($estado, __('Estado personalizado configurado.', 'tropipay-gateway-for-woocommerce'));
                 }
 

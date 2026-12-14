@@ -74,6 +74,9 @@ The plugin includes a clean uninstallation mechanism that safely removes all con
 * The settings page shows the connection status: last successful sync, active accounts and the account that receives the payments.
 * Warns when the API key lacks the "Recarga externa" permission needed to create payment links.
 * A failed profile request no longer hides the marketplace options.
+* Fixed paid orders going back to "Pending payment" (and being cancelled by WooCommerce's unpaid order timeout) when the after-payment status was left at its default. The default now keeps WooCommerce's status, and unpaid or closed statuses can no longer be chosen.
+* The site no longer stops responding when WooCommerce is not loaded: the plugin shows an admin notice instead.
+* The TropiPay payment page opens in the shopper's language (Spanish, English or Portuguese; English otherwise).
 
 = 5.0.1 =
 * Added explicit 'Requires PHP: 7.4' declaration in main plugin header.
