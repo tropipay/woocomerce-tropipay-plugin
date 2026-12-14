@@ -82,16 +82,19 @@ function tropipay_set_payment_method_callback( $request ) {
         return new WP_REST_Response( array( 'success' => false, 'message' => 'Método de pago inválido.' ), 400 );
     }
     
-    if ( WC()->session ) {
+    if ( function_exists( 'WC' ) && WC()->session ) {
         WC()->session->set( 'tropipay_payment_method', $method );
     }
-    
+
     return new WP_REST_Response( array( 'success' => true ), 200 );
 }
 
 function tropipay_load() {
-    if ( !class_exists( 'WC_Payment_Gateway' ) ) 
-        exit;
+    // Without WooCommerce the gateway cannot load: warn in the admin instead of stopping every request
+    if ( ! class_exists( 'WC_Payment_Gateway' ) ) {
+        add_action( 'admin_notices', 'tropipay_missing_woocommerce_notice' );
+        return;
+    }
 
     include_once ('wc-tropipay.php');
     require_once plugin_dir_path( __FILE__ ) . 'includes/tropipay-checkout-description-fields.php';
@@ -100,6 +103,13 @@ function tropipay_load() {
 
     // Register AJAX action globally so it is loaded even during admin-ajax.php requests
     add_action( 'wp_ajax_tropipay_sync_accounts', 'tropipay_ajax_sync_accounts_handler' );
+}
+
+function tropipay_missing_woocommerce_notice() {
+    if ( ! current_user_can( 'activate_plugins' ) ) {
+        return;
+    }
+    echo '<div class="notice notice-error"><p>' . esc_html__( 'Tropipay Gateway for WooCommerce necesita WooCommerce activo para funcionar.', 'tropipay-gateway-for-woocommerce' ) . '</p></div>';
 }
 
 function tropipay_ajax_sync_accounts_handler() {
