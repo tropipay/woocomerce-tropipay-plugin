@@ -1,13 +1,34 @@
 jQuery(document).ready(function($){
+    var credentialFields = '#woocommerce_tropipay_clientid, #woocommerce_tropipay_clientsecret, #woocommerce_tropipay_tropipayentorno';
+
+    // The sync uses the saved settings, so remember them to detect unsaved changes
+    var savedValues = {};
+    $(credentialFields).each(function(){
+        savedValues[this.id] = $(this).val();
+    });
+
+    function hasUnsavedCredentials() {
+        var changed = false;
+        $(credentialFields).each(function(){
+            if ($(this).val() !== savedValues[this.id]) {
+                changed = true;
+            }
+        });
+        return changed;
+    }
+
     function validateSyncButton() {
         var clientid = $('#woocommerce_tropipay_clientid').val();
         var clientsecret = $('#woocommerce_tropipay_clientsecret').val();
         var $btn = $('#tropipay_sync_btn');
         var $warning = $('#tropipay_sync_warning');
-        
+
         if (!clientid || !clientsecret) {
             $btn.prop('disabled', true).addClass('disabled').css('cursor', 'not-allowed');
             $warning.text(tropipay_admin_params.txt_warning).css('color', '#a00');
+        } else if (hasUnsavedCredentials()) {
+            $btn.prop('disabled', true).addClass('disabled').css('cursor', 'not-allowed');
+            $warning.text(tropipay_admin_params.txt_unsaved).css('color', '#a00');
         } else {
             $btn.prop('disabled', false).removeClass('disabled').css('cursor', 'pointer');
             $warning.text('');
@@ -30,7 +51,7 @@ jQuery(document).ready(function($){
 
     // Validate on load & input
     validateSyncButton();
-    $('#woocommerce_tropipay_clientid, #woocommerce_tropipay_clientsecret').on('input change', validateSyncButton);
+    $(credentialFields).on('input change', validateSyncButton);
 
     // Toggle fees on load & change
     toggleFeeFields();
@@ -53,13 +74,20 @@ jQuery(document).ready(function($){
                 nonce: tropipay_admin_params.sync_nonce
             },
             success: function(response) {
+                var data = response.data;
                 if (response.success) {
-                    $status.text(tropipay_admin_params.txt_synced).css('color', 'green');
+                    var message = (data && data.message) ? data.message : tropipay_admin_params.txt_synced;
+                    var warnings = (data && Array.isArray(data.warnings)) ? data.warnings : [];
+                    $status.text(message + ' ' + tropipay_admin_params.txt_reloading).css('color', 'green');
+                    if (warnings.length) {
+                        $('#tropipay_sync_warning').text(warnings.join(' ')).css('color', '#a00');
+                    }
+                    // Leave time to read the warnings; the page shows them again after reloading
                     setTimeout(function(){
                         window.location.reload();
-                    }, 1500);
+                    }, warnings.length ? 5000 : 1500);
                 } else {
-                    $status.html(response.data || tropipay_admin_params.txt_err_sync).css('color', 'red');
+                    $status.text((typeof data === 'string' && data) ? data : tropipay_admin_params.txt_err_sync).css('color', 'red');
                     $btn.prop('disabled', false).text(tropipay_admin_params.txt_sync_btn);
                 }
             },

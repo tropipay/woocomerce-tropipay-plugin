@@ -104,7 +104,7 @@ class Tropipay_Gateway extends WC_Payment_Gateway {
             return;
         }
         
-        wp_register_script( 'tropipay_admin', plugins_url( 'pages/assets/js/tropipay-admin.js', TROPIPAY_MAIN_FILE ), array( 'jquery' ), defined( 'TROPIPAY_VERSION' ) ? TROPIPAY_VERSION : '5.0.1', true );
+        wp_register_script( 'tropipay_admin', plugins_url( 'pages/assets/js/tropipay-admin.js', TROPIPAY_MAIN_FILE ), array( 'jquery' ), defined( 'TROPIPAY_VERSION' ) ? TROPIPAY_VERSION : '5.0.2', true );
         
         wp_localize_script( 'tropipay_admin', 'tropipay_admin_params', array(
             'sync_nonce'    => wp_create_nonce( 'tropipay_sync_nonce' ),
@@ -113,6 +113,8 @@ class Tropipay_Gateway extends WC_Payment_Gateway {
             'txt_err_sync'  => __( 'Error al sincronizar.', 'tropipay-gateway-for-woocommerce' ),
             'txt_err_net'   => __( 'Error de red o sesión expirada. Verifica tu conexión.', 'tropipay-gateway-for-woocommerce' ),
             'txt_warning'   => __( 'Por favor, introduce y guarda primero tu Client ID y Client Secret.', 'tropipay-gateway-for-woocommerce' ),
+            'txt_unsaved'   => __( 'Guarda los cambios antes de sincronizar: la sincronización usa el Client ID, el Client Secret y el entorno guardados.', 'tropipay-gateway-for-woocommerce' ),
+            'txt_reloading' => __( 'Recargando...', 'tropipay-gateway-for-woocommerce' ),
             'txt_sync_btn'  => __( 'Sincronizar con TropiPay', 'tropipay-gateway-for-woocommerce' ),
         ) );
         
@@ -144,33 +146,172 @@ class Tropipay_Gateway extends WC_Payment_Gateway {
         return $result;
     }
 
-    function fetch_and_store_accounts() {
+    /**
+     * Build the API client with the saved credentials and environment.
+     *
+     * @return TropiPay|null Null when the Client ID or the Client Secret is missing.
+     */
+    private function get_tropipay_client() {
+        $clientid = $this->get_option('clientid');
+        $clientsecret = $this->get_option('clientsecret');
+
+        if (empty($clientid) || empty($clientsecret)) {
+            return null;
+        }
+
+        $environment = ($this->get_option('tropipayentorno') == "Sandbox") ? "develop" : "production";
+        return new TropiPay($clientid, $clientsecret, $environment);
+    }
+
+    /**
+     * Whether an SDK response reached TropiPay and came back with a 2xx status.
+     *
+     * @param mixed $res Response of the SDK.
+     * @return bool
+     */
+    private function is_successful_response($res) {
+        return is_array($res)
+            && empty($res['error'])
+            && isset($res['status'])
+            && (int) $res['status'] >= 200
+            && (int) $res['status'] < 300;
+    }
+
+    /**
+     * Readable reason of a failed SDK response.
+     *
+     * @param mixed $res Response of the SDK.
+     * @return string
+     */
+    private function get_response_error_message($res) {
+        if (is_array($res) && !empty($res['error']) && is_string($res['error'])) {
+            return $res['error'];
+        }
+
+        $api_error = (is_array($res) && isset($res['data']['error'])) ? $res['data']['error'] : null;
+        if (is_array($api_error) && isset($api_error['message']) && is_string($api_error['message'])) {
+            return $api_error['message'];
+        }
+        if (is_string($api_error) && $api_error !== '') {
+            return $api_error;
+        }
+
+        $status = (is_array($res) && isset($res['status'])) ? (int) $res['status'] : 0;
+        if ($status > 0 && ($status < 200 || $status >= 300)) {
+            // translators: %d: HTTP status code
+            return sprintf( __( 'TropiPay respondió con el código HTTP %d.', 'tropipay-gateway-for-woocommerce' ), $status );
+        }
+
+        return __( 'Respuesta inesperada de TropiPay.', 'tropipay-gateway-for-woocommerce' );
+    }
+
+    /**
+     * Whether a value is a list (an array with keys 0..n-1), as the accounts endpoint returns.
+     *
+     * @param mixed $value
+     * @return bool
+     */
+    private function is_list_array($value) {
+        if (!is_array($value)) {
+            return false;
+        }
+        return $value === array() || array_keys($value) === range(0, count($value) - 1);
+    }
+
+    /**
+     * Active accounts (state 1) stored by the last successful sync.
+     *
+     * @return array
+     */
+    private function get_active_accounts() {
+        $accounts = get_option('tropipay_accounts');
+        $active_accounts = array();
+
+        if ($this->is_list_array($accounts)) {
+            foreach ($accounts as $acc) {
+                if (is_array($acc) && (int) ($acc['state'] ?? 0) === 1) {
+                    $active_accounts[] = $acc;
+                }
+            }
+        }
+
+        return $active_accounts;
+    }
+
+    /**
+     * Label of an account, as the destination account selector shows it.
+     *
+     * @param array $acc
+     * @return string
+     */
+    private function get_account_label($acc) {
+        $currency = $acc['currency'] ?? '';
+        $acc_num = $acc['accountNumber'] ?? '';
+        return "{$currency} - {$acc_num}";
+    }
+
+    /**
+     * Store whether the credential can create payment links, from the scope of its token.
+     * POST /api/v3/paymentcards requires ALLOW_EXTERNAL_CHARGE or ALLOW_SELF_CHARGE.
+     *
+     * @param string|null $scope Permissions of the credential, space separated.
+     * @return string 'yes', 'no', or 'unknown' when the token lists no permissions.
+     */
+    private function store_charge_permission($scope) {
+        $value = 'unknown';
+
+        if (is_string($scope) && trim($scope) !== '') {
+            $permissions = preg_split('/\s+/', trim($scope));
+            $can_charge = in_array('ALLOW_EXTERNAL_CHARGE', $permissions, true) || in_array('ALLOW_SELF_CHARGE', $permissions, true);
+            $value = $can_charge ? 'yes' : 'no';
+        }
+
+        update_option('tropipay_can_charge', $value);
+        return $value;
+    }
+
+    /**
+     * Warning for a credential that cannot create payment links.
+     *
+     * @return string
+     */
+    private function get_charge_permission_warning() {
+        return __( 'La clave API no tiene el permiso «Recarga externa», así que no podrá crear enlaces de pago para tus pedidos. Edítala en TropiPay, marca «Recarga externa» y vuelve a sincronizar.', 'tropipay-gateway-for-woocommerce' );
+    }
+
+    /**
+     * Fetch the accounts and store them only when the API returns a list of accounts.
+     * On failure the accounts of the last successful sync are kept, and the error is returned.
+     *
+     * @param TropiPay|null $srv Client to reuse, so that a sync logs in once.
+     * @return array|false Response with 'error' (string|false), 'data' and 'status'; false without credentials.
+     */
+    function fetch_and_store_accounts( $srv = null ) {
         try {
-            $clientid = $this->get_option('clientid');
-            $clientsecret = $this->get_option('clientsecret');
-            $entorno = $this->get_option('tropipayentorno');
-            
-            if (empty($clientid) || empty($clientsecret)) {
+            if ( null === $srv ) {
+                $srv = $this->get_tropipay_client();
+            }
+
+            if ( null === $srv ) {
                 delete_option('tropipay_accounts');
                 return false;
             }
 
-            $environment = ($entorno == "Sandbox") ? "develop" : "production";
-            $srv = new TropiPay($clientid, $clientsecret, $environment);
-            
             $res = $srv->getAccounts(1);
-            if ($res && empty($res['error']) && is_array($res['data'])) {
+            if ($this->is_successful_response($res) && $this->is_list_array($res['data'])) {
                 update_option('tropipay_accounts', $res['data']);
-                return $res;
-            } else {
-                if (get_option('tropipay_accounts') === false) {
-                    update_option('tropipay_accounts', array());
-                }
-                if ($this->get_option('tropipayactivar_log') === 'si') {
-                    $this->tropipayescribirLog_wc($this->idLog." -- Error fetching accounts: " . json_encode($res), 'si');
-                }
+                update_option('tropipay_accounts_synced_at', time());
                 return $res;
             }
+
+            if ($this->get_option('tropipayactivar_log') === 'si') {
+                $this->tropipayescribirLog_wc($this->idLog." -- Error fetching accounts: " . json_encode($res), 'si');
+            }
+            return array(
+                'error'  => $this->get_response_error_message($res),
+                'data'   => null,
+                'status' => (is_array($res) && isset($res['status'])) ? $res['status'] : null
+            );
         } catch (Exception $e) {
             if ($this->get_option('tropipayactivar_log') === 'si') {
                 $this->tropipayescribirLog_wc($this->idLog." -- Exception fetching accounts: " . $e->getMessage(), 'si');
@@ -179,22 +320,33 @@ class Tropipay_Gateway extends WC_Payment_Gateway {
         }
     }
 
-    function fetch_and_store_merchant_status() {
+    /**
+     * Fetch the profile and store whether the merchant is a marketplace user.
+     * A failed request keeps the last known value.
+     *
+     * @param TropiPay|null $srv Client to reuse, so that a sync logs in once.
+     * @return bool
+     */
+    function fetch_and_store_merchant_status( $srv = null ) {
         try {
-            $clientid = $this->get_option('clientid');
-            $clientsecret = $this->get_option('clientsecret');
-            $entorno = $this->get_option('tropipayentorno');
-            
-            if (empty($clientid) || empty($clientsecret)) {
+            if ( null === $srv ) {
+                $srv = $this->get_tropipay_client();
+            }
+
+            if ( null === $srv ) {
                 delete_option('tropipay_is_marketplace');
                 return false;
             }
 
-            $environment = ($entorno == "Sandbox") ? "develop" : "production";
-            $srv = new TropiPay($clientid, $clientsecret, $environment);
-            
             $profile = $srv->getProfile();
-            
+
+            if (!$this->is_successful_response($profile) || !is_array($profile['data'])) {
+                if ($this->get_option('tropipayactivar_log') === 'si') {
+                    $this->tropipayescribirLog_wc($this->idLog." -- Error fetching profile: " . $this->get_response_error_message($profile), 'si');
+                }
+                return $this->check_tropipay_merchant_status();
+            }
+
             $is_marketplace = isset($profile['data']['options']['isMarketPlaceUser']) && $profile['data']['options']['isMarketPlaceUser'] === true;
             
             update_option('tropipay_is_marketplace', $is_marketplace ? 'yes' : 'no');
@@ -222,6 +374,8 @@ class Tropipay_Gateway extends WC_Payment_Gateway {
         if ($old_clientid !== $new_clientid || $old_clientsecret !== $new_clientsecret || $old_entorno !== $new_entorno) {
             delete_option('tropipay_accounts');
             delete_option('tropipay_is_marketplace');
+            delete_option('tropipay_accounts_synced_at');
+            delete_option('tropipay_can_charge');
         }
 
         return $saved;
@@ -267,6 +421,7 @@ class Tropipay_Gateway extends WC_Payment_Gateway {
                     <p class="description"><?php echo wp_kses_post( $data['description'] ); ?></p>
                     <p id="tropipay_sync_warning" style="font-weight: bold; margin-top: 5px;"></p>
                     <span id="tropipay_sync_status" style="margin-left: 10px; font-weight: bold;"></span>
+                    <?php echo wp_kses_post( $this->get_connection_status_html() ); ?>
                 </fieldset>
             </td>
         </tr>
@@ -274,42 +429,99 @@ class Tropipay_Gateway extends WC_Payment_Gateway {
         return ob_get_clean();
     }
 
+    /**
+     * Result of the last successful sync, so the merchant can tell the connection works
+     * even when there is a single account and the destination selector stays hidden.
+     *
+     * @return string
+     */
+    private function get_connection_status_html() {
+        $accounts = get_option('tropipay_accounts');
+
+        if ( ! $this->is_list_array( $accounts ) ) {
+            return '<p id="tropipay_connection_status" class="description">' . esc_html__( 'Estado: sin sincronizar.', 'tropipay-gateway-for-woocommerce' ) . '</p>';
+        }
+
+        $lines = array();
+        $warnings = array();
+
+        $synced_at = (int) get_option('tropipay_accounts_synced_at');
+        if ( $synced_at > 0 ) {
+            // translators: %s: date and time of the last successful sync
+            $lines[] = sprintf( __( 'Conectado. Última sincronización correcta: %s.', 'tropipay-gateway-for-woocommerce' ), wp_date( get_option('date_format') . ' ' . get_option('time_format'), $synced_at ) );
+        } else {
+            $lines[] = __( 'Conectado.', 'tropipay-gateway-for-woocommerce' );
+        }
+
+        $active_accounts = $this->get_active_accounts();
+        if ( empty( $active_accounts ) ) {
+            $warnings[] = __( 'TropiPay no devolvió ninguna cuenta activa: no podrás recibir cobros hasta tener una.', 'tropipay-gateway-for-woocommerce' );
+        } elseif ( 1 === count( $active_accounts ) ) {
+            // translators: %s: currency and number of the account
+            $lines[] = sprintf( __( 'Los cobros se reciben en la cuenta %s.', 'tropipay-gateway-for-woocommerce' ), $this->get_account_label( $active_accounts[0] ) );
+        } else {
+            // translators: %d: number of active accounts
+            $lines[] = sprintf( __( '%d cuentas activas: elige abajo la cuenta de destino.', 'tropipay-gateway-for-woocommerce' ), count( $active_accounts ) );
+        }
+
+        if ( 'no' === get_option('tropipay_can_charge') ) {
+            $warnings[] = $this->get_charge_permission_warning();
+        }
+
+        $html = '<p id="tropipay_connection_status" class="description">' . esc_html( implode( ' ', $lines ) ) . '</p>';
+        foreach ( $warnings as $warning ) {
+            $html .= '<p class="description" style="color: #a00; font-weight: bold;">' . esc_html( $warning ) . '</p>';
+        }
+
+        return $html;
+    }
+
     public function ajax_sync_accounts() {
         check_ajax_referer( 'tropipay_sync_nonce', 'nonce' );
-        
+
         if ( ! current_user_can( 'manage_options' ) ) {
             wp_send_json_error( __( 'No tienes permisos para hacer esto.', 'tropipay-gateway-for-woocommerce' ) );
         }
 
-        $clientid = $this->get_option('clientid');
-        $clientsecret = $this->get_option('clientsecret');
+        $srv = $this->get_tropipay_client();
 
-        if ( empty( $clientid ) || empty( $clientsecret ) ) {
+        if ( null === $srv ) {
             wp_send_json_error( __( 'Por favor, introduce y guarda primero tu Client ID y Client Secret.', 'tropipay-gateway-for-woocommerce' ) );
         }
 
-        // Force fetch and store
-        $this->fetch_and_store_merchant_status();
-        $accounts_res = $this->fetch_and_store_accounts();
+        // One client for both calls, so the sync logs in once
+        $this->fetch_and_store_merchant_status( $srv );
+        $accounts_res = $this->fetch_and_store_accounts( $srv );
 
-        $accounts = get_option('tropipay_accounts');
-        if ( is_array( $accounts ) && ! empty( $accounts ) ) {
-            wp_send_json_success( __( 'Cuentas sincronizadas correctamente.', 'tropipay-gateway-for-woocommerce' ) );
-        } else {
-            $msg = __( 'No se pudieron sincronizar las cuentas o no tienes cuentas activas. ', 'tropipay-gateway-for-woocommerce' );
-            if ( isset( $accounts_res['error'] ) && $accounts_res['error'] ) {
-                $msg .= ' Error: ' . $accounts_res['error'];
-            } elseif ( isset( $accounts_res['data']['error'] ) ) {
-                $msg .= ' API Error: ' . ( is_array( $accounts_res['data']['error'] ) ? json_encode( $accounts_res['data']['error'] ) : $accounts_res['data']['error'] );
-            } elseif ( is_array( $accounts ) && empty( $accounts ) ) {
-                $msg .= ' (La API devolvió 0 cuentas para este comercio)';
-            }
-            wp_send_json_error( $msg );
+        // Success depends on this request, never on the accounts stored by an earlier sync
+        if ( ! is_array( $accounts_res ) || ! empty( $accounts_res['error'] ) ) {
+            $reason = ( is_array( $accounts_res ) && ! empty( $accounts_res['error'] ) )
+                ? $accounts_res['error']
+                : __( 'Error al sincronizar.', 'tropipay-gateway-for-woocommerce' );
+            // translators: %s: reason of the failure
+            wp_send_json_error( sprintf( __( 'No se pudieron sincronizar las cuentas: %s', 'tropipay-gateway-for-woocommerce' ), $reason ) );
         }
+
+        $can_charge = $this->store_charge_permission( $srv->scope );
+        $active_count = count( $this->get_active_accounts() );
+
+        $warnings = array();
+        if ( 0 === $active_count ) {
+            $warnings[] = __( 'TropiPay no devolvió ninguna cuenta activa: no podrás recibir cobros hasta tener una.', 'tropipay-gateway-for-woocommerce' );
+        }
+        if ( 'no' === $can_charge ) {
+            $warnings[] = $this->get_charge_permission_warning();
+        }
+
+        wp_send_json_success( array(
+            // translators: %d: number of active accounts
+            'message'  => sprintf( _n( 'Conexión correcta: %d cuenta activa.', 'Conexión correcta: %d cuentas activas.', $active_count, 'tropipay-gateway-for-woocommerce' ), $active_count ),
+            'warnings' => $warnings,
+        ) );
     }
 
     function payment_scripts() {
-        $version = defined( 'TROPIPAY_VERSION' ) ? TROPIPAY_VERSION : '5.0.1';
+        $version = defined( 'TROPIPAY_VERSION' ) ? TROPIPAY_VERSION : '5.0.2';
         wp_register_style( 'tropipay_styles', plugins_url( 'pages/assets/css/tropipay.css', TROPIPAY_MAIN_FILE ), array(), $version );
         wp_register_script( 'tropipay_checkout', plugins_url( 'pages/assets/js/tropipay-checkout.js', TROPIPAY_MAIN_FILE ), array( 'jquery' ), $version, true );
         if ( is_checkout() || is_checkout_pay_page() ) {
@@ -340,16 +552,7 @@ class Tropipay_Gateway extends WC_Payment_Gateway {
             $hidden = $this->check_tropipay_merchant_status() ? '' : 'hidden';
         }
 
-        $accounts = get_option('tropipay_accounts');
-        $active_accounts = array();
-        if (is_array($accounts)) {
-            foreach ($accounts as $acc) {
-                $state = $acc['state'] ?? null;
-                if ((int) $state === 1) {
-                    $active_accounts[] = $acc;
-                }
-            }
-        }
+        $active_accounts = $this->get_active_accounts();
 
         $account_options = array('' => __( 'Sincroniza tus cuentas primero...', 'tropipay-gateway-for-woocommerce' ));
         $hide_account_id_class = 'hidden';
@@ -358,10 +561,8 @@ class Tropipay_Gateway extends WC_Payment_Gateway {
             $account_options = array('' => __( 'Seleccione una cuenta de destino...', 'tropipay-gateway-for-woocommerce' ));
             foreach ($active_accounts as $acc) {
                 $id = $acc['id'] ?? '';
-                $currency = $acc['currency'] ?? '';
-                $acc_num = $acc['accountNumber'] ?? '';
                 if ($id) {
-                    $account_options[$id] = "{$currency} - {$acc_num}";
+                    $account_options[$id] = $this->get_account_label($acc);
                 }
             }
             $hide_account_id_class = '';
@@ -644,7 +845,7 @@ class Tropipay_Gateway extends WC_Payment_Gateway {
 
     function generate_tropipay_form( $order_id ) {
             // Version
-        $merchantModule = 'woocommerce_tropipay_' . ( defined( 'TROPIPAY_VERSION' ) ? TROPIPAY_VERSION : '5.0.1' );
+        $merchantModule = 'woocommerce_tropipay_' . ( defined( 'TROPIPAY_VERSION' ) ? TROPIPAY_VERSION : '5.0.2' );
 
         //Recuperamos los datos de config.
         $logActivo=$this->get_option('tropipayactivar_log');

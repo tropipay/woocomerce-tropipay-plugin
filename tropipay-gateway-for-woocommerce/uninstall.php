@@ -7,7 +7,7 @@
  * Deletes all stored configuration options and cache databases.
  *
  * @package WooCommerce\Gateways
- * @version 5.0.1
+ * @version 5.0.2
  */
 
 // If uninstall not called from WordPress, exit
@@ -19,6 +19,8 @@ if ( ! defined( 'WP_UNINSTALL_PLUGIN' ) ) {
 delete_option( 'woocommerce_tropipay_settings' );
 delete_option( 'tropipay_accounts' );
 delete_option( 'tropipay_is_marketplace' );
+delete_option( 'tropipay_accounts_synced_at' );
+delete_option( 'tropipay_can_charge' );
 
 // Clean up any potential multisite options as well if multisite is active
 if ( is_multisite() ) {
@@ -28,6 +30,8 @@ if ( is_multisite() ) {
         delete_option( 'woocommerce_tropipay_settings' );
         delete_option( 'tropipay_accounts' );
         delete_option( 'tropipay_is_marketplace' );
+        delete_option( 'tropipay_accounts_synced_at' );
+        delete_option( 'tropipay_can_charge' );
         restore_current_blog();
     }
 }

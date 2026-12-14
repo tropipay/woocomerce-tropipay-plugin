@@ -31,7 +31,7 @@ class Tropipay_Http_Client
     private function get_user_agent() {
         $wp_version = function_exists('get_bloginfo') ? get_bloginfo('version') : 'unknown';
         $wc_version = defined('WC_VERSION') ? WC_VERSION : 'unknown';
-        $plugin_version = defined('TROPIPAY_VERSION') ? TROPIPAY_VERSION : '5.0.1';
+        $plugin_version = defined('TROPIPAY_VERSION') ? TROPIPAY_VERSION : '5.0.2';
         return 'TropiPay-WooCommerce/' . $plugin_version . ' (PHP ' . PHP_VERSION . '; WordPress ' . $wp_version . '; WooCommerce ' . $wc_version . ')';
     }
 
@@ -40,7 +40,7 @@ class Tropipay_Http_Client
      * @param       $url
      * @param       array $params
      * @param       array|null $headers
-     * @return      array containing 'error' (string/false) and 'data' (array/null)
+     * @return      array containing 'error' (string/false), 'data' (array/null) and 'status' (HTTP code, 0 on transport error)
      */
     public function get($url, array $params, ?array $headers = null) {
         if (!empty($params)) {
@@ -49,7 +49,7 @@ class Tropipay_Http_Client
 
         $headers_parsed = !empty($headers) ? $this->parse_headers_array($headers) : array();
         $headers_parsed['X-Tropipay-Client'] = 'WooCommerce-Plugin';
-        $headers_parsed['X-Tropipay-Client-Version'] = defined('TROPIPAY_VERSION') ? TROPIPAY_VERSION : '5.0.1';
+        $headers_parsed['X-Tropipay-Client-Version'] = defined('TROPIPAY_VERSION') ? TROPIPAY_VERSION : '5.0.2';
         $headers_parsed['X-Tropipay-PHP-Version'] = PHP_VERSION;
 
         $args = array(
@@ -64,8 +64,9 @@ class Tropipay_Http_Client
 
         if (is_wp_error($response)) {
             return array(
-                'error' => $response->get_error_message(),
-                'data'  => null
+                'error'  => $response->get_error_message(),
+                'data'   => null,
+                'status' => 0
             );
         }
 
@@ -73,8 +74,9 @@ class Tropipay_Http_Client
         $decoded = json_decode($body, true);
 
         return array(
-            'error' => false,
-            'data'  => $decoded
+            'error'  => false,
+            'data'   => $decoded,
+            'status' => (int) wp_remote_retrieve_response_code($response)
         );
     }
 
@@ -83,7 +85,7 @@ class Tropipay_Http_Client
      * @param       $url
      * @param       array $params
      * @param       array|null $headers
-     * @return      array containing 'error' (string/false) and 'data' (array/null)
+     * @return      array containing 'error' (string/false), 'data' (array/null) and 'status' (HTTP code, 0 on transport error)
      */
     public function tpost($url, array $params, ?array $headers = null) {
         if (empty($headers)) {
@@ -93,7 +95,7 @@ class Tropipay_Http_Client
         }
 
         $headers_parsed['X-Tropipay-Client'] = 'WooCommerce-Plugin';
-        $headers_parsed['X-Tropipay-Client-Version'] = defined('TROPIPAY_VERSION') ? TROPIPAY_VERSION : '5.0.1';
+        $headers_parsed['X-Tropipay-Client-Version'] = defined('TROPIPAY_VERSION') ? TROPIPAY_VERSION : '5.0.2';
         $headers_parsed['X-Tropipay-PHP-Version'] = PHP_VERSION;
 
         // If content-type is json, encode the body
@@ -121,8 +123,9 @@ class Tropipay_Http_Client
 
         if (is_wp_error($response)) {
             return array(
-                'error' => $response->get_error_message(),
-                'data'  => null
+                'error'  => $response->get_error_message(),
+                'data'   => null,
+                'status' => 0
             );
         }
 
@@ -130,8 +133,9 @@ class Tropipay_Http_Client
         $decoded = json_decode($body_response, true);
 
         return array(
-            'error' => false,
-            'data'  => $decoded
+            'error'  => false,
+            'data'   => $decoded,
+            'status' => (int) wp_remote_retrieve_response_code($response)
         );
     }
 
