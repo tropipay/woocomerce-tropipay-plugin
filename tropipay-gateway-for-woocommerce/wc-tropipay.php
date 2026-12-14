@@ -109,12 +109,11 @@ class Tropipay_Gateway extends WC_Payment_Gateway {
         wp_localize_script( 'tropipay_admin', 'tropipay_admin_params', array(
             'sync_nonce'    => wp_create_nonce( 'tropipay_sync_nonce' ),
             'txt_syncing'   => __( 'Sincronizando...', 'tropipay-gateway-for-woocommerce' ),
-            'txt_synced'    => __( '¡Sincronizado con éxito! Recargando...', 'tropipay-gateway-for-woocommerce' ),
+            'txt_synced'    => __( '¡Sincronizado con éxito!', 'tropipay-gateway-for-woocommerce' ),
             'txt_err_sync'  => __( 'Error al sincronizar.', 'tropipay-gateway-for-woocommerce' ),
             'txt_err_net'   => __( 'Error de red o sesión expirada. Verifica tu conexión.', 'tropipay-gateway-for-woocommerce' ),
             'txt_warning'   => __( 'Por favor, introduce y guarda primero tu Client ID y Client Secret.', 'tropipay-gateway-for-woocommerce' ),
             'txt_unsaved'   => __( 'Guarda los cambios antes de sincronizar: la sincronización usa el Client ID, el Client Secret y el entorno guardados.', 'tropipay-gateway-for-woocommerce' ),
-            'txt_reloading' => __( 'Recargando...', 'tropipay-gateway-for-woocommerce' ),
             'txt_sync_btn'  => __( 'Sincronizar con TropiPay', 'tropipay-gateway-for-woocommerce' ),
         ) );
         
@@ -560,7 +559,7 @@ class Tropipay_Gateway extends WC_Payment_Gateway {
                     <p class="description"><?php echo wp_kses_post( $data['description'] ); ?></p>
                     <p id="tropipay_sync_warning" style="font-weight: bold; margin-top: 5px;"></p>
                     <span id="tropipay_sync_status" style="margin-left: 10px; font-weight: bold;"></span>
-                    <?php echo wp_kses_post( $this->get_connection_status_html() ); ?>
+                    <div id="tropipay_connection_status_box"><?php echo wp_kses_post( $this->get_connection_status_html() ); ?></div>
                 </fieldset>
             </td>
         </tr>
@@ -615,6 +614,33 @@ class Tropipay_Gateway extends WC_Payment_Gateway {
         return $html;
     }
 
+    /**
+     * Destination account selector, shown only with two or more active accounts.
+     * With one or none, the payment links go to the default account.
+     *
+     * @return array 'visible' (bool) and 'options' (value => label, in display order)
+     */
+    private function get_account_selector() {
+        $active_accounts = $this->get_active_accounts();
+
+        if (count($active_accounts) < 2) {
+            return array(
+                'visible' => false,
+                'options' => array('' => __( 'Sincroniza tus cuentas primero...', 'tropipay-gateway-for-woocommerce' )),
+            );
+        }
+
+        $options = array('' => __( 'Seleccione una cuenta de destino...', 'tropipay-gateway-for-woocommerce' ));
+        foreach ($active_accounts as $acc) {
+            $id = $acc['id'] ?? '';
+            if ($id) {
+                $options[$id] = $this->get_account_label($acc);
+            }
+        }
+
+        return array('visible' => true, 'options' => $options);
+    }
+
     public function ajax_sync_accounts() {
         check_ajax_referer( 'tropipay_sync_nonce', 'nonce' );
 
@@ -655,10 +681,23 @@ class Tropipay_Gateway extends WC_Payment_Gateway {
             $warnings[] = $this->get_charge_permission_warning();
         }
 
+        // What the settings page needs to update in place, without reloading (a reload would drop unsaved edits)
+        $selector = $this->get_account_selector();
+        $account_options = array();
+        foreach ($selector['options'] as $value => $label) {
+            $account_options[] = array( (string) $value, $label ); // pairs keep the order in JSON
+        }
+
         wp_send_json_success( array(
             // translators: %d: number of active accounts
-            'message'  => sprintf( _n( 'Conexión correcta: %d cuenta activa.', 'Conexión correcta: %d cuentas activas.', $active_count, 'tropipay-gateway-for-woocommerce' ), $active_count ),
-            'warnings' => $warnings,
+            'message'     => sprintf( _n( 'Conexión correcta: %d cuenta activa.', 'Conexión correcta: %d cuentas activas.', $active_count, 'tropipay-gateway-for-woocommerce' ), $active_count ),
+            'warnings'    => $warnings,
+            'status_html' => $this->get_connection_status_html(),
+            'accounts'    => array(
+                'visible' => $selector['visible'],
+                'options' => $account_options,
+            ),
+            'marketplace' => $this->check_tropipay_merchant_status(),
         ) );
     }
 
@@ -694,21 +733,10 @@ class Tropipay_Gateway extends WC_Payment_Gateway {
             $hidden = $this->check_tropipay_merchant_status() ? '' : 'hidden';
         }
 
-        $active_accounts = $this->get_active_accounts();
-
-        $account_options = array('' => __( 'Sincroniza tus cuentas primero...', 'tropipay-gateway-for-woocommerce' ));
-        $hide_account_id_class = 'hidden';
-
-        if (count($active_accounts) > 1) {
-            $account_options = array('' => __( 'Seleccione una cuenta de destino...', 'tropipay-gateway-for-woocommerce' ));
-            foreach ($active_accounts as $acc) {
-                $id = $acc['id'] ?? '';
-                if ($id) {
-                    $account_options[$id] = $this->get_account_label($acc);
-                }
-            }
-            $hide_account_id_class = '';
-        }
+        // The 'hidden' class hides the select; tropipay-admin.js hides its whole row
+        $selector = $this->get_account_selector();
+        $account_options = $selector['options'];
+        $hide_account_id_class = $selector['visible'] ? '' : 'hidden';
 
         $this->form_fields = array(
                 'enabled' => array(
