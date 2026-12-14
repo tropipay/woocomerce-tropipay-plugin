@@ -40,7 +40,7 @@ class Tropipay_Http_Client
      * @param       $url
      * @param       array $params
      * @param       array|null $headers
-     * @return      array containing 'error' (string/false), 'data' (array/null) and 'status' (HTTP code, 0 on transport error)
+     * @return      array containing 'error' (string/false), 'data' (array/null), 'status' (HTTP code, 0 on transport error) and 'retry_after' (seconds or null)
      */
     public function get($url, array $params, ?array $headers = null) {
         if (!empty($params)) {
@@ -74,10 +74,21 @@ class Tropipay_Http_Client
         $decoded = json_decode($body, true);
 
         return array(
-            'error'  => false,
-            'data'   => $decoded,
-            'status' => (int) wp_remote_retrieve_response_code($response)
+            'error'       => false,
+            'data'        => $decoded,
+            'status'      => (int) wp_remote_retrieve_response_code($response),
+            'retry_after' => $this->get_retry_after($response)
         );
+    }
+
+    /**
+     * @description Seconds to wait before retrying, from the Retry-After header of a 429
+     * @param       array $response WordPress HTTP API response
+     * @return      int|null
+     */
+    private function get_retry_after($response) {
+        $value = wp_remote_retrieve_header($response, 'retry-after');
+        return (is_string($value) && ctype_digit($value)) ? (int) $value : null;
     }
 
     /**
@@ -85,7 +96,7 @@ class Tropipay_Http_Client
      * @param       $url
      * @param       array $params
      * @param       array|null $headers
-     * @return      array containing 'error' (string/false), 'data' (array/null) and 'status' (HTTP code, 0 on transport error)
+     * @return      array containing 'error' (string/false), 'data' (array/null), 'status' (HTTP code, 0 on transport error) and 'retry_after' (seconds or null)
      */
     public function tpost($url, array $params, ?array $headers = null) {
         if (empty($headers)) {
@@ -133,9 +144,10 @@ class Tropipay_Http_Client
         $decoded = json_decode($body_response, true);
 
         return array(
-            'error'  => false,
-            'data'   => $decoded,
-            'status' => (int) wp_remote_retrieve_response_code($response)
+            'error'       => false,
+            'data'        => $decoded,
+            'status'      => (int) wp_remote_retrieve_response_code($response),
+            'retry_after' => $this->get_retry_after($response)
         );
     }
 

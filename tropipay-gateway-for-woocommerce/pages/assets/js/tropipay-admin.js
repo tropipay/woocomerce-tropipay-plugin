@@ -87,7 +87,12 @@ jQuery(document).ready(function($){
                         window.location.reload();
                     }, warnings.length ? 5000 : 1500);
                 } else {
-                    $status.text((typeof data === 'string' && data) ? data : tropipay_admin_params.txt_err_sync).css('color', 'red');
+                    var errorMessage = (typeof data === 'string' && data) ? data : ((data && data.message) ? data.message : tropipay_admin_params.txt_err_sync);
+                    $status.text(errorMessage).css('color', 'red');
+                    // Environment, masked Client ID, HTTP status, error code and time, for support
+                    if (data && data.details) {
+                        $status.append($('<br>'), $('<small>').css({ color: '#646970', 'font-weight': 'normal' }).text(data.details));
+                    }
                     $btn.prop('disabled', false).text(tropipay_admin_params.txt_sync_btn);
                 }
             },

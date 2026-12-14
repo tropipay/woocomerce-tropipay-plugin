@@ -67,6 +67,8 @@ The plugin includes a clean uninstallation mechanism that safely removes all con
 
 = 5.0.2 =
 * Account sync only reports success when TropiPay accepts the credentials and returns the accounts; otherwise it shows the reason.
+* Sync errors explain the cause and what to do (key not recognized in the selected environment, IP restriction, too many failed attempts, TropiPay unavailable, no connection), and add the environment, masked Client ID, HTTP status, error code and UTC time for support.
+* Sync requests send the admin's language, so TropiPay returns its error messages translated (Spanish, English or Portuguese).
 * API error responses are no longer stored as synchronized accounts, and a failed sync no longer reports success from previously stored accounts.
 * The sync button asks to save changes first when the Client ID, Client Secret or environment were edited but not saved.
 * The settings page shows the connection status: last successful sync, active accounts and the account that receives the payments.
