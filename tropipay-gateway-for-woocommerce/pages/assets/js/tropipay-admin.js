@@ -49,6 +49,37 @@ jQuery(document).ready(function($){
         });
     }
 
+    // Show or hide a settings field with its whole row (the 'hidden' class from PHP only hides the select)
+    function setRowVisible($field, visible) {
+        if (!$field.length) {
+            return;
+        }
+        $field.removeClass('hidden');
+        $field.closest('tr').toggle(visible);
+    }
+
+    // Rebuild the destination account selector from the sync response, keeping the chosen account if still active
+    function updateAccountSelector(accounts) {
+        var $select = $('#woocommerce_tropipay_accountId');
+        if (!$select.length || !accounts || !Array.isArray(accounts.options)) {
+            return;
+        }
+        var current = $select.val();
+        $select.empty();
+        $.each(accounts.options, function(i, option){
+            $select.append($('<option>').val(option[0]).text(option[1]));
+        });
+        var stillActive = $select.find('option').filter(function(){ return this.value === current; }).length > 0;
+        $select.val(stillActive ? current : '');
+        setRowVisible($select, !!accounts.visible);
+    }
+
+    // Rows that do not apply (single account, not a marketplace) are hidden entirely
+    var $accountSelect = $('#woocommerce_tropipay_accountId');
+    setRowVisible($accountSelect, !$accountSelect.hasClass('hidden'));
+    var $paymentcardType = $('#woocommerce_tropipay_tropipaypaymentcardtype');
+    setRowVisible($paymentcardType, !$paymentcardType.hasClass('hidden'));
+
     // Validate on load & input
     validateSyncButton();
     $(credentialFields).on('input change', validateSyncButton);
@@ -77,15 +108,18 @@ jQuery(document).ready(function($){
                 var data = response.data;
                 if (response.success) {
                     var message = (data && data.message) ? data.message : tropipay_admin_params.txt_synced;
-                    var warnings = (data && Array.isArray(data.warnings)) ? data.warnings : [];
-                    $status.text(message + ' ' + tropipay_admin_params.txt_reloading).css('color', 'green');
-                    if (warnings.length) {
-                        $('#tropipay_sync_warning').text(warnings.join(' ')).css('color', '#a00');
+                    $status.text(message).css('color', 'green');
+                    // Update the section in place: reloading would drop unsaved edits in other fields
+                    if (data && typeof data.status_html === 'string') {
+                        $('#tropipay_connection_status_box').html(data.status_html);
                     }
-                    // Leave time to read the warnings; the page shows them again after reloading
-                    setTimeout(function(){
-                        window.location.reload();
-                    }, warnings.length ? 5000 : 1500);
+                    if (data && data.accounts) {
+                        updateAccountSelector(data.accounts);
+                    }
+                    if (data && typeof data.marketplace === 'boolean') {
+                        setRowVisible($paymentcardType, data.marketplace);
+                    }
+                    $btn.prop('disabled', false).text(tropipay_admin_params.txt_sync_btn);
                 } else {
                     var errorMessage = (typeof data === 'string' && data) ? data : ((data && data.message) ? data.message : tropipay_admin_params.txt_err_sync);
                     $status.text(errorMessage).css('color', 'red');

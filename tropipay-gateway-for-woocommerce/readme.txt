@@ -72,6 +72,7 @@ The plugin includes a clean uninstallation mechanism that safely removes all con
 * API error responses are no longer stored as synchronized accounts, and a failed sync no longer reports success from previously stored accounts.
 * The sync button asks to save changes first when the Client ID, Client Secret or environment were edited but not saved.
 * The settings page shows the connection status: last successful sync, active accounts and the account that receives the payments.
+* After syncing, the settings update in place instead of reloading the page, so unsaved changes in other fields are kept. The destination account and marketplace rows are hidden entirely when they do not apply.
 * Warns when the API key lacks the "Recarga externa" permission needed to create payment links.
 * A failed profile request no longer hides the marketplace options.
 * Fixed paid orders going back to "Pending payment" (and being cancelled by WooCommerce's unpaid order timeout) when the after-payment status was left at its default. The default now keeps WooCommerce's status, and unpaid or closed statuses can no longer be chosen.
