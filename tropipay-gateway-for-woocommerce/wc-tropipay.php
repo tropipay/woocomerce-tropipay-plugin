@@ -48,6 +48,9 @@ class Tropipay_Gateway extends WC_Payment_Gateway {
     public $log;
     public $notify_url;
 
+    /** Permissions of the account in the last profile fetched, null when not known. */
+    private $account_permissions = null;
+
     private static $receipt_page_rendered = false;
 
     public function __construct() {
@@ -389,19 +392,26 @@ class Tropipay_Gateway extends WC_Payment_Gateway {
     }
 
     /**
-     * Store whether the credential can create payment links, from the scope of its token.
-     * POST /api/v3/paymentcards requires ALLOW_EXTERNAL_CHARGE or ALLOW_SELF_CHARGE.
+     * Whether the credential can create payment links. TropiPay applies the permissions of the API
+     * key that the account also has, so a blocked account cannot charge whatever its key allows.
      *
-     * @param string|null $scope Permissions of the credential, space separated.
-     * @return string 'yes', 'no', or 'unknown' when the token lists no permissions.
+     * @param mixed      $scope               Permissions of the key, separated by spaces ('scope' of the token).
+     * @param array|null $account_permissions Permissions of the account, or null when they are not known.
+     * @return string 'yes', 'no' (the key cannot), 'account' (the account cannot) or 'unknown'
      */
-    private function store_charge_permission($scope) {
+    private function store_charge_permission($scope, $account_permissions = null) {
+        $charge_permissions = array('ALLOW_EXTERNAL_CHARGE', 'ALLOW_SELF_CHARGE');
         $value = 'unknown';
 
-        if (is_string($scope) && trim($scope) !== '') {
-            $permissions = preg_split('/\s+/', trim($scope));
-            $can_charge = in_array('ALLOW_EXTERNAL_CHARGE', $permissions, true) || in_array('ALLOW_SELF_CHARGE', $permissions, true);
-            $value = $can_charge ? 'yes' : 'no';
+        if (is_array($account_permissions)) {
+            $charge_permissions = array_intersect($charge_permissions, $account_permissions);
+        }
+
+        if (empty($charge_permissions)) {
+            $value = 'account';
+        } elseif (is_string($scope) && trim($scope) !== '') {
+            $key_permissions = preg_split('/\s+/', trim($scope));
+            $value = array_intersect($charge_permissions, $key_permissions) ? 'yes' : 'no';
         }
 
         update_option('tropipay_can_charge', $value);
@@ -409,12 +419,32 @@ class Tropipay_Gateway extends WC_Payment_Gateway {
     }
 
     /**
+     * Names of the permissions of the account in a profile response.
+     *
+     * @param array $profile
+     * @return array|null null when the profile does not include them
+     */
+    private function get_account_permissions($profile) {
+        if (!isset($profile['group']['permissions']) || !is_array($profile['group']['permissions'])) {
+            return null;
+        }
+        return array_column($profile['group']['permissions'], 'name');
+    }
+
+    /**
      * Warning for a credential that cannot create payment links.
      *
-     * @return string
+     * @param string $can_charge Value of store_charge_permission()
+     * @return string Empty when there is nothing to warn about
      */
-    private function get_charge_permission_warning() {
-        return __( 'La clave API no tiene el permiso «Recarga externa», así que no podrá crear enlaces de pago para tus pedidos. Edítala en TropiPay, marca «Recarga externa» y vuelve a sincronizar.', 'tropipay-gateway-for-woocommerce' );
+    private function get_charge_permission_warning($can_charge) {
+        if ('account' === $can_charge) {
+            return __( 'TropiPay no permite que tu cuenta reciba cobros ahora mismo (puede estar bloqueada o en revisión), así que no se podrán crear enlaces de pago para tus pedidos. Contacta con el soporte de TropiPay y vuelve a sincronizar cuando esté resuelto.', 'tropipay-gateway-for-woocommerce' );
+        }
+        if ('no' === $can_charge) {
+            return __( 'La clave API no tiene el permiso «Recarga externa», así que no podrá crear enlaces de pago para tus pedidos. Edítala en TropiPay, marca «Recarga externa» y vuelve a sincronizar.', 'tropipay-gateway-for-woocommerce' );
+        }
+        return '';
     }
 
     /**
@@ -485,6 +515,8 @@ class Tropipay_Gateway extends WC_Payment_Gateway {
                 }
                 return $this->check_tropipay_merchant_status();
             }
+
+            $this->account_permissions = $this->get_account_permissions($profile['data']);
 
             $is_marketplace = isset($profile['data']['options']['isMarketPlaceUser']) && $profile['data']['options']['isMarketPlaceUser'] === true;
             
@@ -603,8 +635,9 @@ class Tropipay_Gateway extends WC_Payment_Gateway {
             $lines[] = sprintf( __( '%d cuentas activas: elige abajo la cuenta de destino.', 'tropipay-gateway-for-woocommerce' ), count( $active_accounts ) );
         }
 
-        if ( 'no' === get_option('tropipay_can_charge') ) {
-            $warnings[] = $this->get_charge_permission_warning();
+        $charge_warning = $this->get_charge_permission_warning( get_option('tropipay_can_charge') );
+        if ( '' !== $charge_warning ) {
+            $warnings[] = $charge_warning;
         }
 
         $html = '<p id="tropipay_connection_status" class="description">' . esc_html( implode( ' ', $lines ) ) . '</p>';
@@ -671,15 +704,16 @@ class Tropipay_Gateway extends WC_Payment_Gateway {
             ) );
         }
 
-        $can_charge = $this->store_charge_permission( $srv->scope );
+        $can_charge = $this->store_charge_permission( $srv->scope, $this->account_permissions );
         $active_count = count( $this->get_active_accounts() );
 
         $warnings = array();
         if ( 0 === $active_count ) {
             $warnings[] = __( 'TropiPay no devolvió ninguna cuenta activa: no podrás recibir cobros hasta tener una.', 'tropipay-gateway-for-woocommerce' );
         }
-        if ( 'no' === $can_charge ) {
-            $warnings[] = $this->get_charge_permission_warning();
+        $charge_warning = $this->get_charge_permission_warning( $can_charge );
+        if ( '' !== $charge_warning ) {
+            $warnings[] = $charge_warning;
         }
 
         // What the settings page needs to update in place, without reloading (a reload would drop unsaved edits)
