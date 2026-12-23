@@ -26,7 +26,7 @@
  * Plugin Name: Tropipay Gateway for WooCommerce
  * Plugin URI: https://www.tropipay.com/
  * Description: Pagar con tarjeta mediante la pasarela de pago Tropipay
- * Version: 5.0.1
+ * Version: 5.0.2
  * Author: Tropipay
  * License: GPLv2 or later
  * License URI: http://www.gnu.org/licenses/gpl-2.0.html
@@ -40,7 +40,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 define( 'TROPIPAY_MAIN_FILE', __FILE__ );
-define( 'TROPIPAY_VERSION', '5.0.1' );
+define( 'TROPIPAY_VERSION', '5.0.2' );
 add_action( 'plugins_loaded', 'tropipay_load' );
 
 // Register block integration on woocommerce_blocks_loaded
